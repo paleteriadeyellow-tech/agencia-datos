@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useAgency } from "@/lib/use-agency";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Upload } from "lucide-react";
 import { TopBar } from "@/components/top-bar";
 import { EmptyState, Panel, inputClass } from "@/components/ui";
 import { PanelLoadError } from "@/components/panel-load-error";
-import { usePanelData } from "@/lib/swr";
+import { PANEL, invalidatePanel, usePanelData } from "@/lib/swr";
+import { findColumnIndex, parseLiveDurationHours, parseNumericCell, resolveTikTokExportColumns } from "@/lib/bonos";
 import { BANDS, bandInfo, type BandId } from "@/lib/classification";
 import { cn, formatDate, formatNumber } from "@/lib/utils";
 
@@ -29,7 +30,10 @@ type Entry = {
 };
 
 type Data = {
-  periods: { period: string; hasData: boolean; closed: boolean }[];
+  year: number;
+  years: number[];
+  current: string;
+  periods: { period: string; hasData: boolean; closed: boolean; future: boolean; loaded: number }[];
   lastClosed: string | null;
   bajaStreak: number;
   entries: Entry[];
@@ -41,19 +45,81 @@ function monthLabel(p: string) {
   return `${MONTHS[m - 1]} ${String(y).slice(2)}`;
 }
 
-type Tab = "color" | "historial" | "bajas";
+type Tab = "color" | "historial" | "bajas" | "cargar";
+
+const MONTH_NAMES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
 
 export default function ClasificacionClient() {
   const { path } = useAgency();
   const { data: session } = useSession();
   const admin = session?.user?.role === "admin";
-  const { data, error, mutate } = usePanelData("/api/panel/clasificacion?months=6") as {
+  const [year, setYear] = useState(() => new Date().getFullYear());
+  const { data, error, mutate } = usePanelData(`/api/panel/clasificacion?year=${year}`) as {
     data?: Data;
     error?: Error;
     mutate: () => void;
   };
   const [tab, setTab] = useState<Tab>("color");
   const [picked, setPicked] = useState<string | null>(null);
+  const [uploadMsg, setUploadMsg] = useState("");
+  const [uploading, setUploading] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const uploadPeriod = useRef<string | null>(null);
+
+  /** Sube el Excel de un mes (export de Backstage o una hoja con usuario + diamantes) a Control de diamantes. */
+  async function uploadMonth(period: string, file: File) {
+    setUploading(period);
+    setUploadMsg("");
+    try {
+      const XLSX = await import("xlsx");
+      const book = XLSX.read(await file.arrayBuffer(), { type: "array" });
+      const sheet = book.Sheets[book.SheetNames[0]!];
+      const rows = sheet ? XLSX.utils.sheet_to_json<(string | number)[]>(sheet, { header: 1, defval: "" }) : [];
+      let headerIdx = -1;
+      for (let i = 0; i < Math.min(rows.length, 5); i++) {
+        const h = (rows[i] ?? []).map(String);
+        if (findColumnIndex(h, ["diamantes", "diamonds"]) >= 0) {
+          headerIdx = i;
+          break;
+        }
+      }
+      if (headerIdx < 0) throw new Error("No encontré la columna de diamantes en las primeras filas.");
+      const headers = (rows[headerIdx] ?? []).map(String);
+      const { iUser, iDm, iH, iD } = resolveTikTokExportColumns(headers);
+      if (iUser < 0 || iDm < 0) throw new Error("Faltan las columnas de usuario o de diamantes.");
+      const importRows = [];
+      for (let r = headerIdx + 1; r < rows.length; r++) {
+        const row = rows[r];
+        const username = String(row?.[iUser] ?? "").replace(/^@/, "").trim();
+        if (!username) continue;
+        importRows.push({
+          username,
+          diamantes: Math.max(0, Math.floor(parseNumericCell(row[iDm]))),
+          horas: iH >= 0 ? Math.max(0, Math.round(parseLiveDurationHours(row[iH]) * 10) / 10) : 0,
+          dias: iD >= 0 ? Math.max(0, Math.floor(parseNumericCell(row[iD]))) : 0,
+        });
+      }
+      if (!importRows.length) throw new Error("El archivo no tiene usuarios.");
+      const res = await fetch(PANEL.diamonds, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ period, rows: importRows, filename: file.name }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(String(json.error || "Error al importar"));
+      setUploadMsg(
+        `${monthLabel(period)}: ${Number(json.upserted ?? importRows.length)} creadores cargados` +
+          (json.skipped ? ` · ${Number(json.skipped)} omitidos` : "")
+      );
+      invalidatePanel("/api/panel/clasificacion", PANEL.diamonds);
+      mutate();
+    } catch (e) {
+      setUploadMsg(e instanceof Error ? e.message : "No se pudo leer el archivo.");
+    } finally {
+      setUploading(null);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
   const [q, setQ] = useState("");
 
   const withData = useMemo(() => (data?.periods ?? []).filter((p) => p.hasData), [data]);
@@ -106,14 +172,26 @@ export default function ClasificacionClient() {
         <Panel>
           <div className="h-40 animate-pulse rounded-lg bg-bg-hover/40" />
         </Panel>
-      ) : withData.length === 0 ? (
-        <EmptyState
-          title="Sin datos de diamantes"
-          description="Carga los diamantes de cada mes en Control de diamantes y aquí aparecerá la clasificación."
-        />
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-end gap-3">
+            <div>
+              <label className="mb-1 block text-[11px] uppercase tracking-wide text-text-muted">Año</label>
+              <select
+                className={cn(inputClass, "w-auto")}
+                value={year}
+                onChange={(e) => {
+                  setYear(Number(e.target.value));
+                  setPicked(null);
+                }}
+              >
+                {(data.years ?? [year]).map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div>
               <label className="mb-1 block text-[11px] uppercase tracking-wide text-text-muted">Mes</label>
               <select
@@ -155,8 +233,9 @@ export default function ClasificacionClient() {
             {(
               [
                 ["color", "Por color"],
-                ["historial", "Historial de 6 meses"],
+                ["historial", `Historial ${year}`],
                 ["bajas", `Candidatos a baja (${candidates.length})`],
+                ...(admin ? ([["cargar", "Cargar meses"]] as [Tab, string][]) : []),
               ] as [Tab, string][]
             ).map(([id, label]) => (
               <button
@@ -172,6 +251,67 @@ export default function ClasificacionClient() {
               </button>
             ))}
           </div>
+
+          {withData.length === 0 && tab !== "cargar" && tab !== "bajas" && (
+            <EmptyState
+              title={`Sin datos de diamantes en ${year}`}
+              description={
+                admin
+                  ? "Usa la pestaña \"Cargar meses\" para subir el Excel de cada mes."
+                  : "Aún no se han cargado los meses de este año."
+              }
+            />
+          )}
+
+          {tab === "cargar" && admin && (
+            <div className="space-y-3">
+              <Panel className="text-sm text-text-muted">
+                Sube el Excel de cada mes: el export de Backstage (Datos → Datos del creador, eligiendo ese mes) o cualquier
+                hoja con una columna de <b>usuario</b> y otra de <b>diamantes</b>. Si el mes ya tenía datos, se actualizan.
+                Así puedes cargar años pasados y los meses que vienen.
+              </Panel>
+              {uploadMsg && <p className="text-sm text-accent">{uploadMsg}</p>}
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f && uploadPeriod.current) void uploadMonth(uploadPeriod.current, f);
+                }}
+              />
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {data.periods.map((p, i) => (
+                  <Panel key={p.period} className={cn("flex flex-col gap-2", p.future && "opacity-60")}>
+                    <div className="flex items-center justify-between">
+                      <p className="font-medium">{MONTH_NAMES[i]}</p>
+                      <span
+                        className={cn(
+                          "rounded px-2 py-0.5 text-[11px]",
+                          p.loaded > 0 ? "bg-emerald-500/15 text-emerald-400" : "bg-bg-hover text-text-muted"
+                        )}
+                      >
+                        {p.loaded > 0 ? `${p.loaded} creadores` : p.future ? "Aún no llega" : "Sin cargar"}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={uploading != null}
+                      onClick={() => {
+                        uploadPeriod.current = p.period;
+                        fileRef.current?.click();
+                      }}
+                      className="inline-flex items-center justify-center gap-2 rounded-lg border border-border-soft px-3 py-1.5 text-xs hover:bg-bg-hover disabled:opacity-50"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      {uploading === p.period ? "Cargando…" : p.loaded > 0 ? "Reemplazar Excel" : "Subir Excel"}
+                    </button>
+                  </Panel>
+                ))}
+              </div>
+            </div>
+          )}
 
           {tab === "color" && period && (
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -208,8 +348,10 @@ export default function ClasificacionClient() {
                       <th className="px-4 py-2.5 font-medium">Creador</th>
                       {data.periods.map((p) => (
                         <th key={p.period} className="px-2 py-2.5 text-center font-medium">
-                          {monthLabel(p.period)}
-                          {!p.closed && "*"}
+                          <span className={cn(p.future && "opacity-50")}>
+                            {monthLabel(p.period)}
+                            {!p.closed && !p.future && "*"}
+                          </span>
                         </th>
                       ))}
                     </tr>
