@@ -22,6 +22,8 @@ type Entry = {
   status: string | null;
   diamonds: Record<string, number | null>;
   bands: Record<string, BandId | null>;
+  /** meses en que aún no estaba en la agencia */
+  na: string[];
   zeroStreak: number;
   bajaCandidate: boolean;
 };
@@ -223,16 +225,27 @@ export default function ClasificacionClient() {
                           {data.periods.map((p) => {
                             const band = e.bands[p.period];
                             const v = e.diamonds[p.period];
+                            const notYet = e.na?.includes(p.period);
                             return (
                               <td key={p.period} className="px-1 py-1">
                                 <div
-                                  title={band ? bandInfo(band).label : "Sin datos cargados"}
+                                  title={
+                                    notYet
+                                      ? "Aún no estaba en la agencia"
+                                      : band
+                                        ? bandInfo(band).label
+                                        : "Sin datos cargados"
+                                  }
                                   className={cn(
                                     "rounded px-2 py-1 text-center text-xs tabular-nums",
-                                    band ? cn(bandInfo(band).solid, "text-white") : "text-text-muted"
+                                    notYet
+                                      ? "border border-dashed border-border-soft text-text-muted"
+                                      : band
+                                        ? cn(bandInfo(band).solid, "text-white")
+                                        : "text-text-muted"
                                   )}
                                 >
-                                  {v == null ? "—" : formatNumber(v)}
+                                  {notYet ? "N/A" : v == null ? "—" : formatNumber(v)}
                                 </div>
                               </td>
                             );
@@ -243,7 +256,7 @@ export default function ClasificacionClient() {
                 </table>
               </div>
               <p className="border-t border-border-soft px-4 py-2 text-xs text-text-muted">
-                * mes en curso · — mes sin datos cargados en Control de diamantes
+                * mes en curso · N/A aún no estaba en la agencia · — mes sin datos cargados en Control de diamantes
               </p>
             </Panel>
           )}

@@ -86,18 +86,32 @@ export async function GET(req: NextRequest) {
   }
 
   const out = [...entries.values()].map((e) => {
+    // Desde qué mes está en la agencia: el más antiguo entre su fecha de ingreso y su primer mes con datos.
+    // Los meses anteriores son "N/A" (aún no entraba), no "0" (no prendió).
+    const firstRow = Object.keys(e.diamonds).sort()[0] ?? null;
+    const joinPeriod = e.joinDate ? e.joinDate.slice(0, 7) : null;
+    const startPeriod = [joinPeriod, firstRow].filter(Boolean).sort()[0] ?? null;
+    const na: string[] = [];
     // Mes con datos cargados y el creador sin fila = 0. Mes sin datos = null (no se sabe).
     const byPeriod: Record<string, number | null> = {};
     const bands: Record<string, BandId | null> = {};
     for (const p of periods) {
+      if (startPeriod && p < startPeriod) {
+        na.push(p);
+        byPeriod[p] = null;
+        bands[p] = null;
+        continue;
+      }
       const v = periodsWithData.has(p) ? (e.diamonds[p] ?? 0) : null;
       byPeriod[p] = v;
       bands[p] = v == null ? null : bandFor(v);
     }
     const zeroCount = zeroStreak({
       closedPeriods: periods.slice(0, -1),
-      diamondsByPeriod: Object.fromEntries(closedPeriods.map((p) => [p, byPeriod[p] ?? 0])),
-      joinDate: e.joinDate,
+      diamondsByPeriod: Object.fromEntries(
+        closedPeriods.filter((p) => !na.includes(p)).map((p) => [p, byPeriod[p] ?? 0])
+      ),
+      joinDate: startPeriod ? `${startPeriod}-01T00:00:00.000Z` : e.joinDate,
     });
     return {
       key: e.key,
@@ -109,6 +123,7 @@ export async function GET(req: NextRequest) {
       status: e.status,
       diamonds: byPeriod,
       bands,
+      na,
       zeroStreak: zeroCount,
       bajaCandidate: zeroCount >= BAJA_STREAK,
     };
