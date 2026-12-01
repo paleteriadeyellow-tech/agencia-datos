@@ -724,3 +724,35 @@ model LessonProgress {
   @@unique([userId, lessonId])
   @@index([agencySlug])
 }
+
+/// Base de creadores (migrada de la hoja "DATOS DE CREADORES"). Independiente de Creator: no lo modifica.
+/// Una fila por usuario de TikTok; `orden` respeta el orden cronológico de la hoja (más antiguo = menor).
+model CreatorRecord {
+  id               String   @id @default(cuid())
+  agencySlug       String   @default("streamersfederation")
+  username         String
+  orden            Int      @default(0)
+  generacion       String?
+  mes              String?
+  estado           String?
+  telefono         String?
+  talento          String?
+  seguidoresInicio String?
+  seguidoresActual String?
+  reclutador       String?
+  fechaNacimiento  String?
+  fechaIngreso     String?
+  datos            Json     @default("{}")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([agencySlug, username])
+  @@index([agencySlug, orden])
+}
+
+/// Orden de las columnas extra de la Base de creadores (las que vienen de la hoja o de futuros archivos).
+model CreatorRecordConfig {
+  agencySlug String   @id
+  columns    Json     @default("[]")
+  updatedAt  DateTime @updatedAt
+}

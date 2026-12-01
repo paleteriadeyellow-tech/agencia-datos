@@ -27,6 +27,7 @@ export const MANAGER_ALLOWED_PATHS = [
 ] as const;
 
 export const ADMIN_ONLY_PATHS = [
+  "/base-creadores",
   "/bonos-niveles",
   "/evidencias",
   "/plantillas",
