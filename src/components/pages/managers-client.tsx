@@ -22,6 +22,8 @@ type ManagerRow = {
   canEditAll: boolean;
   createdAt: string;
   creatorsCount: number;
+  lessonsPassed: number;
+  lessonsTotal: number;
 };
 
 export default function ManagersClient() {
@@ -256,6 +258,7 @@ export default function ManagersClient() {
               <th className="px-4 py-2.5 font-medium">Puesto</th>
               <th className="px-4 py-2.5 font-medium" title="Qué puede hacer esta persona con los creadores de los demás">Acceso a creadores</th>
               <th className="px-4 py-2.5 font-medium">Creadores</th>
+              <th className="px-4 py-2.5 font-medium">Academia</th>
               <th className="px-4 py-2.5 font-medium">Alta</th>
               <th className="px-4 py-2.5 text-right font-medium">Acciones</th>
             </tr>
@@ -309,6 +312,17 @@ export default function ManagersClient() {
                 </td>
                 <td className="px-4 py-2.5 text-text-muted">
                   {m.creatorsCount}
+                </td>
+                <td className="px-4 py-2.5">
+                  {m.role === "admin" ? (
+                    <span className="text-xs text-text-muted">—</span>
+                  ) : m.lessonsPassed >= m.lessonsTotal ? (
+                    <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-400">Certificado</span>
+                  ) : (
+                    <span className="text-xs text-text-muted" title="Asigna creadores cuando termine la Academia">
+                      {m.lessonsPassed}/{m.lessonsTotal} lecciones
+                    </span>
+                  )}
                 </td>
                 <td className="px-4 py-2.5 text-text-muted">
                   {formatDate(m.createdAt)}

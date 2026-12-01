@@ -11,6 +11,7 @@ import { parseViewAsId, VIEW_AS_COOKIE } from "@/lib/view-as";
 import { TopBar } from "@/components/top-bar";
 import { CreatorForm } from "@/components/creator-form";
 import { CreatorOps } from "@/components/creator-ops";
+import { CreatorServiceLog } from "@/components/creator-service-log";
 import { StatusBadge } from "@/components/status-badge";
 import { Panel } from "@/components/ui";
 import { currentMonth, formatDate, formatNumber } from "@/lib/utils";
@@ -184,6 +185,8 @@ export default async function CreatorDetailPage({
         }}
         initialToken={portal?.token ?? null}
       />
+
+      <CreatorServiceLog creatorId={creator.id} joinDate={creator.joinDate.toISOString()} />
 
       {canEdit && (
         <>
