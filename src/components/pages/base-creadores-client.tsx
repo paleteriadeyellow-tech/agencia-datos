@@ -72,7 +72,13 @@ export default function BaseCreadoresClient() {
     try {
       const XLSX = await import("xlsx");
       const book = XLSX.read(await file.arrayBuffer(), { type: "array" });
-      const sheet = book.Sheets[book.SheetNames[0]!];
+      // Si es el Excel completo de Google (todas las pestañas), usar "DATOS DE CREADORES"; si no, la primera pestaña.
+      const names = book.SheetNames;
+      const sheetName =
+        names.find((n) => /^datos de creadores$/i.test(n.trim())) ??
+        names.find((n) => /datos de creadores/i.test(n) && !/copy|copia/i.test(n)) ??
+        names[0]!;
+      const sheet = book.Sheets[sheetName];
       const grid = sheet ? XLSX.utils.sheet_to_json<(string | number)[]>(sheet, { header: 1, defval: "", raw: false }) : [];
 
       // Encabezados: la primera fila (de las primeras 40) que tenga la columna de usuario de TikTok.
