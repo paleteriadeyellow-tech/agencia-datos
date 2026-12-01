@@ -24,15 +24,23 @@ export async function GET(req: NextRequest) {
       canViewAll: true,
       canEditAll: true,
       createdAt: true,
-      _count: {
-        select: {
-          creators: { where: { agencySlug } },
-          lessons: { where: { agencySlug, passedAt: { not: null }, lessonId: { in: LESSON_IDS } } },
-        },
-      },
+      _count: { select: { creators: { where: { agencySlug } } } },
     },
     orderBy: { name: "asc" },
   });
+
+  // Avance en la Academia. Si la tabla aún no existe en la base, la página sigue funcionando sin este dato.
+  const lessonsPassed = new Map<string, number>();
+  try {
+    const rows = await prisma.lessonProgress.groupBy({
+      by: ["userId"],
+      where: { agencySlug, passedAt: { not: null }, lessonId: { in: LESSON_IDS } },
+      _count: { _all: true },
+    });
+    for (const r of rows) lessonsPassed.set(r.userId, r._count._all);
+  } catch {
+    /* tabla LessonProgress pendiente de crear */
+  }
 
   return NextResponse.json({
     managers: managers.map((m) => ({
@@ -45,7 +53,7 @@ export async function GET(req: NextRequest) {
       canEditAll: m.canEditAll,
       createdAt: m.createdAt,
       creatorsCount: m._count.creators,
-      lessonsPassed: m._count.lessons,
+      lessonsPassed: lessonsPassed.get(m.id) ?? 0,
       lessonsTotal: LESSON_IDS.length,
     })),
   });
