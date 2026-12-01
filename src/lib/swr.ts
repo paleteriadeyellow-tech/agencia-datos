@@ -276,6 +276,7 @@ export const PANEL = {
   livecoins: "/api/panel/livecoins",
   bonos: "/api/panel/bonos",
   kpi: "/api/panel/kpi",
+  academia: "/api/panel/academia",
   hub: "/api/panel/hub",
   exportMes: "/api/panel/export",
   recruitment: "/api/panel/recruitment",

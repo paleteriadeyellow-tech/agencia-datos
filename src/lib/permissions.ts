@@ -21,6 +21,9 @@ export const MANAGER_ALLOWED_PATHS = [
   "/sugerencia-video",
   "/batallas-oficiales",
   "/reporte",
+  "/bitacora",
+  "/academia",
+  "/clasificacion",
 ] as const;
 
 export const ADMIN_ONLY_PATHS = [

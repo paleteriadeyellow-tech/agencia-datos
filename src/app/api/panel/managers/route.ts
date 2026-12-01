@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { forgetAccess, requireApiAuth } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
+import { LESSON_IDS } from "@/lib/academia/lessons";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,12 @@ export async function GET(req: NextRequest) {
       canViewAll: true,
       canEditAll: true,
       createdAt: true,
-      _count: { select: { creators: { where: { agencySlug } } } },
+      _count: {
+        select: {
+          creators: { where: { agencySlug } },
+          lessons: { where: { agencySlug, passedAt: { not: null }, lessonId: { in: LESSON_IDS } } },
+        },
+      },
     },
     orderBy: { name: "asc" },
   });
@@ -39,6 +45,8 @@ export async function GET(req: NextRequest) {
       canEditAll: m.canEditAll,
       createdAt: m.createdAt,
       creatorsCount: m._count.creators,
+      lessonsPassed: m._count.lessons,
+      lessonsTotal: LESSON_IDS.length,
     })),
   });
 }

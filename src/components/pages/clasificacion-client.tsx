@@ -1,0 +1,330 @@
+"use client";
+
+import Link from "next/link";
+import { useAgency } from "@/lib/use-agency";
+import { useMemo, useState } from "react";
+import { useSession } from "next-auth/react";
+import { AlertTriangle } from "lucide-react";
+import { TopBar } from "@/components/top-bar";
+import { EmptyState, Panel, inputClass } from "@/components/ui";
+import { PanelLoadError } from "@/components/panel-load-error";
+import { usePanelData } from "@/lib/swr";
+import { BANDS, bandInfo, type BandId } from "@/lib/classification";
+import { cn, formatDate, formatNumber } from "@/lib/utils";
+
+type Entry = {
+  key: string;
+  creatorId: string | null;
+  name: string;
+  username: string | null;
+  manager: string | null;
+  joinDate: string | null;
+  status: string | null;
+  diamonds: Record<string, number | null>;
+  bands: Record<string, BandId | null>;
+  zeroStreak: number;
+  bajaCandidate: boolean;
+};
+
+type Data = {
+  periods: { period: string; hasData: boolean; closed: boolean }[];
+  lastClosed: string | null;
+  bajaStreak: number;
+  entries: Entry[];
+};
+
+const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+function monthLabel(p: string) {
+  const [y, m] = p.split("-").map(Number);
+  return `${MONTHS[m - 1]} ${String(y).slice(2)}`;
+}
+
+type Tab = "color" | "historial" | "bajas";
+
+export default function ClasificacionClient() {
+  const { path } = useAgency();
+  const { data: session } = useSession();
+  const admin = session?.user?.role === "admin";
+  const { data, error, mutate } = usePanelData("/api/panel/clasificacion?months=6") as {
+    data?: Data;
+    error?: Error;
+    mutate: () => void;
+  };
+  const [tab, setTab] = useState<Tab>("color");
+  const [picked, setPicked] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+
+  const withData = useMemo(() => (data?.periods ?? []).filter((p) => p.hasData), [data]);
+  const period = picked ?? data?.lastClosed ?? withData[withData.length - 1]?.period ?? null;
+
+  const entries = useMemo(() => {
+    const query = q.trim().toLowerCase();
+    return (data?.entries ?? []).filter(
+      (e) =>
+        !query ||
+        e.name.toLowerCase().includes(query) ||
+        (e.username ?? "").includes(query) ||
+        (e.manager ?? "").toLowerCase().includes(query)
+    );
+  }, [data, q]);
+
+  const byBand = useMemo(() => {
+    const m = new Map<BandId, Entry[]>(BANDS.map((b) => [b.id, []]));
+    if (!period) return m;
+    for (const e of entries) {
+      const b = e.bands[period];
+      if (b) m.get(b)!.push(e);
+    }
+    for (const list of m.values()) list.sort((a, b) => (b.diamonds[period] ?? 0) - (a.diamonds[period] ?? 0));
+    return m;
+  }, [entries, period]);
+
+  const candidates = useMemo(
+    () => entries.filter((e) => e.bajaCandidate).sort((a, b) => b.zeroStreak - a.zeroStreak),
+    [entries]
+  );
+
+  if (error) {
+    return (
+      <div>
+        <TopBar title="Clasificación de creadores" />
+        <PanelLoadError message={error.message} onRetry={() => mutate()} />
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <TopBar
+        title="Clasificación de creadores"
+        subtitle="Colores por diamantes de cada mes · con datos de Control de diamantes"
+      />
+
+      {!data ? (
+        <Panel>
+          <div className="h-40 animate-pulse rounded-lg bg-bg-hover/40" />
+        </Panel>
+      ) : withData.length === 0 ? (
+        <EmptyState
+          title="Sin datos de diamantes"
+          description="Carga los diamantes de cada mes en Control de diamantes y aquí aparecerá la clasificación."
+        />
+      ) : (
+        <>
+          <div className="mb-4 flex flex-wrap items-end gap-3">
+            <div>
+              <label className="mb-1 block text-[11px] uppercase tracking-wide text-text-muted">Mes</label>
+              <select
+                className={cn(inputClass, "w-auto")}
+                value={period ?? ""}
+                onChange={(e) => setPicked(e.target.value)}
+              >
+                {withData.map((p) => (
+                  <option key={p.period} value={p.period}>
+                    {monthLabel(p.period)}
+                    {p.closed ? "" : " (en curso)"}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="min-w-[200px] flex-1">
+              <label className="mb-1 block text-[11px] uppercase tracking-wide text-text-muted">Buscar</label>
+              <input
+                className={inputClass}
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Nombre, usuario o manager…"
+              />
+            </div>
+          </div>
+
+          {/* Leyenda con conteo del mes elegido */}
+          <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+            {BANDS.map((b) => (
+              <div key={b.id} className={cn("rounded-lg px-3 py-2", b.tone)}>
+                <p className="text-xl font-semibold tabular-nums">{byBand.get(b.id)?.length ?? 0}</p>
+                <p className="text-xs font-medium">{b.label}</p>
+                <p className="text-[11px] opacity-80">{b.range}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="mb-4 flex flex-wrap gap-2">
+            {(
+              [
+                ["color", "Por color"],
+                ["historial", "Historial de 6 meses"],
+                ["bajas", `Candidatos a baja (${candidates.length})`],
+              ] as [Tab, string][]
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={cn(
+                  "rounded-lg px-3 py-1.5 text-sm transition",
+                  tab === id ? "bg-accent text-white" : "bg-bg-panel text-text-muted hover:bg-bg-hover"
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {tab === "color" && period && (
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {BANDS.map((b) => {
+                const list = byBand.get(b.id) ?? [];
+                return (
+                  <Panel key={b.id} className="p-0">
+                    <div className={cn("rounded-t-xl px-4 py-2 text-sm font-medium", b.tone)}>
+                      {b.label} · {list.length}
+                    </div>
+                    <ul className="max-h-72 divide-y divide-border-soft/60 overflow-auto text-sm">
+                      {list.length === 0 && <li className="px-4 py-3 text-xs text-text-muted">Nadie este mes</li>}
+                      {list.map((e) => (
+                        <li key={e.key} className="flex items-center justify-between gap-2 px-4 py-1.5">
+                          <CreatorName e={e} />
+                          <span className="shrink-0 tabular-nums text-text-muted">
+                            {formatNumber(e.diamonds[period] ?? 0)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </Panel>
+                );
+              })}
+            </div>
+          )}
+
+          {tab === "historial" && (
+            <Panel className="overflow-hidden p-0">
+              <div className="max-h-[calc(100vh-18rem)] overflow-auto">
+                <table className="w-full min-w-[720px] text-left text-sm">
+                  <thead className="sticky top-0 z-10 bg-bg-elevated text-[11px] uppercase tracking-wide text-text-muted">
+                    <tr>
+                      <th className="px-4 py-2.5 font-medium">Creador</th>
+                      {data.periods.map((p) => (
+                        <th key={p.period} className="px-2 py-2.5 text-center font-medium">
+                          {monthLabel(p.period)}
+                          {!p.closed && "*"}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[...entries]
+                      .sort((a, b) => (period ? (b.diamonds[period] ?? 0) - (a.diamonds[period] ?? 0) : 0))
+                      .map((e) => (
+                        <tr key={e.key} className="border-t border-border-soft/60">
+                          <td className="px-4 py-1.5">
+                            <CreatorName e={e} />
+                          </td>
+                          {data.periods.map((p) => {
+                            const band = e.bands[p.period];
+                            const v = e.diamonds[p.period];
+                            return (
+                              <td key={p.period} className="px-1 py-1">
+                                <div
+                                  title={band ? bandInfo(band).label : "Sin datos cargados"}
+                                  className={cn(
+                                    "rounded px-2 py-1 text-center text-xs tabular-nums",
+                                    band ? cn(bandInfo(band).solid, "text-white") : "text-text-muted"
+                                  )}
+                                >
+                                  {v == null ? "—" : formatNumber(v)}
+                                </div>
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="border-t border-border-soft px-4 py-2 text-xs text-text-muted">
+                * mes en curso · — mes sin datos cargados en Control de diamantes
+              </p>
+            </Panel>
+          )}
+
+          {tab === "bajas" && (
+            <div className="space-y-3">
+              <Panel className="flex items-start gap-3 border border-orange-500/30">
+                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-orange-400" />
+                <div className="text-sm">
+                  <p className="font-medium">
+                    {data.bajaStreak} meses cerrados seguidos en 0 diamantes = candidato a baja
+                  </p>
+                  <p className="mt-1 text-text-muted">
+                    {admin
+                      ? "La baja la decides tú. Antes, revisa en la Bitácora que se intentó rescatarlo, y nunca des de baja a alguien en sus primeros 15 días: TikTok lo cuenta como abandono."
+                      : "La baja la decide la dirección. Intenta un último rescate, regístralo en la Bitácora y avisa."}
+                    {" "}Un mes sin datos cargados corta la cuenta: carga todos los meses en Control de diamantes.
+                  </p>
+                </div>
+              </Panel>
+              {candidates.length === 0 ? (
+                <EmptyState title="Nadie para dar de baja" description="Ningún creador lleva 3 meses cerrados seguidos en 0." />
+              ) : (
+                <Panel className="overflow-x-auto p-0">
+                  <table className="w-full min-w-[560px] text-left text-sm">
+                    <thead className="text-[11px] uppercase tracking-wide text-text-muted">
+                      <tr>
+                        <th className="px-4 py-2.5 font-medium">Creador</th>
+                        <th className="px-4 py-2.5 font-medium">Meses en 0</th>
+                        <th className="px-4 py-2.5 font-medium">En la agencia desde</th>
+                        <th className="px-4 py-2.5 font-medium">Manager</th>
+                        <th className="px-4 py-2.5 font-medium" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {candidates.map((e) => (
+                        <tr key={e.key} className="border-t border-border-soft/60">
+                          <td className="px-4 py-2">
+                            <CreatorName e={e} />
+                          </td>
+                          <td className="px-4 py-2 font-medium text-red-400">{e.zeroStreak}</td>
+                          <td className="px-4 py-2 text-text-muted">{e.joinDate ? formatDate(e.joinDate) : "—"}</td>
+                          <td className="px-4 py-2 text-text-muted">{e.manager ?? "—"}</td>
+                          <td className="px-4 py-2 text-right">
+                            {e.creatorId ? (
+                              <Link href={path(`/creadores/${e.creatorId}`)} className="text-xs text-accent hover:underline">
+                                Ver ficha
+                              </Link>
+                            ) : (
+                              <span className="text-xs text-text-muted">No está en Creadores</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </Panel>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function CreatorName({ e }: { e: Entry }) {
+  const { path } = useAgency();
+  const inner = (
+    <span className="min-w-0">
+      <span className="block truncate">{e.name}</span>
+      {e.username && e.username !== e.name && (
+        <span className="block truncate text-xs text-text-muted">@{e.username}</span>
+      )}
+    </span>
+  );
+  return e.creatorId ? (
+    <Link href={path(`/creadores/${e.creatorId}`)} className="min-w-0 hover:text-accent">
+      {inner}
+    </Link>
+  ) : (
+    inner
+  );
+}

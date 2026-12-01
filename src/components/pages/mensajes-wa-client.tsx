@@ -7,6 +7,7 @@ import { Button, EmptyState, Field, Panel, inputClass } from "@/components/ui";
 import { TikTokAvatar } from "@/components/tiktok-avatar";
 import { PanelLoadError } from "@/components/panel-load-error";
 import { PANEL, invalidatePanel, usePanelData } from "@/lib/swr";
+import { autoLogService } from "@/lib/service-log";
 import { useViewAs } from "@/components/view-as";
 import { filterByManagerId } from "@/lib/scope-view";
 import { whatsappUrl } from "@/lib/phone";
@@ -266,6 +267,7 @@ export default function MensajesWaClient() {
       "_blank",
       "noopener,noreferrer"
     );
+    autoLogService({ creatorIds: [c.id], type: "comunicacion", source: "whatsapp", note: text });
   }
 
   if (error) {

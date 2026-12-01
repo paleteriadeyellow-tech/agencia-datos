@@ -22,6 +22,7 @@ import { useCreatorsRoster } from "@/lib/use-creators-roster";
 import { nickKey } from "@/lib/scope-view";
 import { useViewAs } from "@/components/view-as";
 import { PANEL, usePanelData, invalidatePanel } from "@/lib/swr";
+import { autoLogService } from "@/lib/service-log";
 import { fetchJsonWithTimeout } from "@/lib/fetch-timeout";
 
 type KpiRow = {
@@ -258,6 +259,7 @@ export default function KpiEnvioClient() {
         const link = whatsappUrl(wa) || `https://wa.me/${wa}`;
         const text = encodeURIComponent(kpiWaMessage(payload));
         window.open(`${link}?text=${text}`, "_blank", "noopener,noreferrer");
+        autoLogService({ nick: payload.nombre, type: "kpi", source: "kpi", note: "KPI enviado por WhatsApp" });
         setMsg("Agregado · WhatsApp abierto");
       }
     } catch (err) {
@@ -434,6 +436,7 @@ export default function KpiEnvioClient() {
     const link = whatsappUrl(row.whatsapp) || `https://wa.me/${row.whatsapp}`;
     const text = encodeURIComponent(kpiWaMessage(row));
     window.open(`${link}?text=${text}`, "_blank", "noopener,noreferrer");
+    autoLogService({ nick: row.nombre, type: "kpi", source: "kpi", note: "KPI enviado por WhatsApp" });
   }
 
   return (

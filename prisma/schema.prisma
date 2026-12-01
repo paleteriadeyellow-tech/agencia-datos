@@ -9,43 +9,44 @@ datasource db {
 }
 
 model User {
-  id           String    @id @default(cuid())
-  agencySlug   String    @default("streamersfederation")
+  id           String           @id @default(cuid())
+  agencySlug   String           @default("streamersfederation")
   name         String
   email        String
   passwordHash String
-  role         String    @default("manager") // admin | manager
-  position     String?   // puesto: administracion | mentor | reclutador | creador (define sus tareas fijas)
-  canViewAll   Boolean   @default(false) // el admin le dio permiso de ver todos los creadores (no solo los suyos)
-  canEditAll   Boolean   @default(false) // además puede crear, editar y eliminar cualquier creador, como un admin
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
-  creators     Creator[] @relation("ManagerCreators")
-  tasks        Task[]    @relation("TaskAssignee")
+  role         String           @default("manager") // admin | manager
+  position     String? // puesto: administracion | mentor | reclutador | creador (define sus tareas fijas)
+  canViewAll   Boolean          @default(false) // el admin le dio permiso de ver todos los creadores (no solo los suyos)
+  canEditAll   Boolean          @default(false) // además puede crear, editar y eliminar cualquier creador, como un admin
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  creators     Creator[]        @relation("ManagerCreators")
+  tasks        Task[]           @relation("TaskAssignee")
+  lessons      LessonProgress[]
 
   @@unique([agencySlug, email])
   @@index([agencySlug])
 }
 
 model Creator {
-  id               String           @id @default(cuid())
-  agencySlug       String           @default("streamersfederation")
+  id               String              @id @default(cuid())
+  agencySlug       String              @default("streamersfederation")
   name             String
   phone            String
   niche            String
   joinDate         DateTime
   tiktokUser       String?
-  country          String?          @default("MX")
-  status           String           @default("activo") // activo | pausado | baja
+  country          String?             @default("MX")
+  status           String              @default("activo") // activo | pausado | baja
   groupName        String?
   notes            String?
-  diamonds         Int              @default(0)
-  livecoinsStatus  String           @default("pendiente") // pendiente | habilitada | contactado | no_quiere
+  diamonds         Int                 @default(0)
+  livecoinsStatus  String              @default("pendiente") // pendiente | habilitada | contactado | no_quiere
   livecoinsComment String?
   managerId        String?
-  manager          User?            @relation("ManagerCreators", fields: [managerId], references: [id])
-  createdAt        DateTime         @default(now())
-  updatedAt        DateTime         @updatedAt
+  manager          User?               @relation("ManagerCreators", fields: [managerId], references: [id])
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
   metrics          Metric[]
   schedules        LiveSchedule[]
   tasks            Task[]
@@ -56,6 +57,7 @@ model Creator {
   goals            CreatorGoal[]
   noteLog          CreatorNote[]
   portalToken      CreatorPortalToken?
+  serviceLogs      ServiceLog[]
 
   @@index([agencySlug])
   @@index([agencySlug, status])
@@ -134,30 +136,30 @@ model LiveSchedule {
 }
 
 model Task {
-  id          String    @id @default(cuid())
-  agencySlug  String    @default("streamersfederation")
-  title       String
-  description String?
-  creatorId   String?
-  creator     Creator?  @relation(fields: [creatorId], references: [id], onDelete: SetNull)
-  assigneeId  String?
-  assignee    User?     @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
-  priority    String    @default("media") // baja | media | alta
-  status      String    @default("pendiente") // pendiente | en_progreso | hecha
-  period      String    @default("") // YYYY-MM
-  dueDate     DateTime?
-  templateId  String?
-  template    TaskTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
-  genKey      String? // fecha (YYYY-MM-DD) de la que se generó, para no repetirla
-  evidencePath String? // ruta de la foto en el almacenamiento (bucket task-evidence)
-  evidenceNote String?
-  evidenceAt   DateTime?
-  reviewedAt   DateTime? // el admin la aprobó
-  reviewNote   String? // motivo si el admin la devolvió
+  id               String        @id @default(cuid())
+  agencySlug       String        @default("streamersfederation")
+  title            String
+  description      String?
+  creatorId        String?
+  creator          Creator?      @relation(fields: [creatorId], references: [id], onDelete: SetNull)
+  assigneeId       String?
+  assignee         User?         @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  priority         String        @default("media") // baja | media | alta
+  status           String        @default("pendiente") // pendiente | en_progreso | hecha
+  period           String        @default("") // YYYY-MM
+  dueDate          DateTime?
+  templateId       String?
+  template         TaskTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  genKey           String? // fecha (YYYY-MM-DD) de la que se generó, para no repetirla
+  evidencePath     String? // ruta de la foto en el almacenamiento (bucket task-evidence)
+  evidenceNote     String?
+  evidenceAt       DateTime?
+  reviewedAt       DateTime? // el admin la aprobó
+  reviewNote       String? // motivo si el admin la devolvió
   auctionEditionId String? // si viene del flujo de una edición de la subasta
   auctionKey       String? // paso del flujo (para no duplicarlo al regenerar)
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
 
   @@unique([templateId, assigneeId, genKey])
   @@unique([auctionEditionId, auctionKey])
@@ -563,11 +565,11 @@ model BonusAward {
 
 /// Bono de incorporación #1 (regalo de bienvenida): se marca a mano porque depende de 3 transmisiones válidas de 45 min.
 model BonusWelcome {
-  id          String    @id @default(cuid())
-  agencySlug  String    @default("streamersfederation")
+  id          String   @id @default(cuid())
+  agencySlug  String   @default("streamersfederation")
   username    String
   reward      String // osito | cofres
-  deliveredAt DateTime  @default(now())
+  deliveredAt DateTime @default(now())
   note        String?
 
   @@unique([agencySlug, username])
@@ -640,18 +642,18 @@ model Prospect {
 
 /// Edición de la Subasta de Creadores (una fecha del calendario maestro). Sección 1 del módulo de subastas.
 model AuctionEdition {
-  id            String   @id @default(cuid())
-  agencySlug    String   @default("streamersfederation")
-  number        Int // número de edición, consecutivo por agencia
-  date          String // YYYY-MM-DD
-  time          String   @default("20:00") // HH:MM
-  host          String   @default("Majo")
-  status        String   @default("programada") // programada | realizada | cancelada
-  dateConfirmed Boolean  @default(false) // la dirección autorizó la fecha
-  registrationOpen Boolean @default(false) // el formulario público de inscripción acepta registros
-  notes         String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id               String   @id @default(cuid())
+  agencySlug       String   @default("streamersfederation")
+  number           Int // número de edición, consecutivo por agencia
+  date             String // YYYY-MM-DD
+  time             String   @default("20:00") // HH:MM
+  host             String   @default("Majo")
+  status           String   @default("programada") // programada | realizada | cancelada
+  dateConfirmed    Boolean  @default(false) // la dirección autorizó la fecha
+  registrationOpen Boolean  @default(false) // el formulario público de inscripción acepta registros
+  notes            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   @@unique([agencySlug, number])
   @@index([agencySlug, date])
@@ -659,28 +661,66 @@ model AuctionEdition {
 
 /// Inscripción de un creador a una edición de la subasta. Sección 2 del módulo.
 model AuctionRegistration {
-  id              String   @id @default(cuid())
-  agencySlug      String   @default("streamersfederation")
-  editionId       String
-  folio           String   @unique
-  name            String
-  tiktokUser      String // sin @, en minúsculas
-  profileUrl      String?
-  creatorAgency   String // agencia a la que pertenece
-  photoUrl        String? // enlace a su foto o imagen representativa
-  bio             String
-  contentType     String
-  availability    String
-  canChangeName   Boolean
-  cameraMode      String // camara | imagen
-  acceptedRules   Boolean
-  imageConsent    Boolean  @default(false)
-  status          String   @default("registrado")
-  responsibleId   String?
-  comment         String?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id            String   @id @default(cuid())
+  agencySlug    String   @default("streamersfederation")
+  editionId     String
+  folio         String   @unique
+  name          String
+  tiktokUser    String // sin @, en minúsculas
+  profileUrl    String?
+  creatorAgency String // agencia a la que pertenece
+  photoUrl      String? // enlace a su foto o imagen representativa
+  bio           String
+  contentType   String
+  availability  String
+  canChangeName Boolean
+  cameraMode    String // camara | imagen
+  acceptedRules Boolean
+  imageConsent  Boolean  @default(false)
+  status        String   @default("registrado")
+  responsibleId String?
+  comment       String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   @@unique([editionId, tiktokUser])
   @@index([agencySlug, editionId, status])
+}
+
+/// Bitácora de servicios: evidencia de los servicios mínimos que TikTok exige dar a cada creador.
+model ServiceLog {
+  id          String   @id @default(cuid())
+  agencySlug  String   @default("streamersfederation")
+  creatorId   String
+  creator     Creator  @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  type        String
+  channel     String   @default("whatsapp")
+  note        String?
+  evidenceUrl String?
+  occurredAt  DateTime @default(now())
+  source      String   @default("manual") // manual | kpi | whatsapp | tarea
+  batchId     String?
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  @@index([creatorId, occurredAt])
+  @@index([agencySlug, occurredAt])
+  @@index([batchId])
+}
+
+/// Avance de cada persona del equipo en la Academia (lecciones en src/lib/academia/lessons.ts).
+model LessonProgress {
+  id         String    @id @default(cuid())
+  agencySlug String    @default("streamersfederation")
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lessonId   String
+  bestScore  Int       @default(0)
+  attempts   Int       @default(0)
+  passedAt   DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@unique([userId, lessonId])
+  @@index([agencySlug])
 }

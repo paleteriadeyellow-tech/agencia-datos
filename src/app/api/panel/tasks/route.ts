@@ -5,7 +5,9 @@ import {
   assertCreatorAccess,
   creatorWhere,
   taskWhere,
+  userIdFromToken,
 } from "@/lib/creator-scope";
+import { logService } from "@/lib/service-log-server";
 import { prisma } from "@/lib/prisma";
 import { generateTasksForAgency } from "@/lib/task-generator";
 import { currentMonth } from "@/lib/utils";
@@ -129,6 +131,18 @@ export async function PATCH(req: NextRequest) {
     where: { id: existing.id },
     data: { status: parsed.data.status },
   });
+
+  // Bitácora: cerrar una tarea ligada a un creador deja constancia del seguimiento.
+  if (parsed.data.status === "hecha" && existing.status !== "hecha" && existing.creatorId) {
+    await logService({
+      creatorId: existing.creatorId,
+      type: "tarea",
+      channel: "otro",
+      note: existing.title,
+      source: "tarea",
+      createdById: userIdFromToken(auth.token) ?? null,
+    });
+  }
 
   return NextResponse.json({ ok: true });
 }
