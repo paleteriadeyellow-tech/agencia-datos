@@ -15,6 +15,7 @@ import {
   resolveTikTokExportColumns,
   parseNumericCell,
   parseLiveDurationHours,
+  fileFingerprint,
 } from "@/lib/bonos";
 import { PANEL, invalidatePanel, mutatePanel, usePanelData } from "@/lib/swr";
 import { useViewAs } from "@/components/view-as";
@@ -232,7 +233,7 @@ No se puede deshacer. Para confirmar escribe BORRAR`
       }
 
       // Misma detección de columnas que la pestaña Bonos
-      const { iUser, iDm, iH, iD } = resolveTikTokExportColumns(headers);
+      const { iUser, iDm, iH, iD, iId } = resolveTikTokExportColumns(headers);
 
       if (iUser < 0 || iDm < 0) {
         setMsg(
@@ -279,6 +280,7 @@ No se puede deshacer. Para confirmar escribe BORRAR`
         if (!username) continue;
         importRows.push({
           username,
+          tiktokId: iId >= 0 ? String(row[iId] ?? "").trim() : "",
           diamantes: Math.max(0, Math.floor(parseNumericCell(row[iDm]))),
           horas: Math.max(
             0,
@@ -296,7 +298,7 @@ No se puede deshacer. Para confirmar escribe BORRAR`
       const { res, json } = await fetchJsonWithTimeout(PANEL.diamonds, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ period, rows: importRows, filename: file.name }),
+        body: JSON.stringify({ period, rows: importRows, filename: file.name, fileHash: await fileFingerprint(file) }),
       });
       if (!res.ok) {
         setMsg(String(json.error || "Error al importar"));

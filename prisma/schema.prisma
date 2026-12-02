@@ -36,6 +36,7 @@ model Creator {
   niche            String
   joinDate         DateTime
   tiktokUser       String?
+  tiktokId         String? // "ID de creador" de Backstage
   country          String?             @default("MX")
   status           String              @default("activo") // activo | pausado | baja
   groupName        String?
@@ -68,6 +69,7 @@ model DiamondControl {
   agencySlug String   @default("streamersfederation")
   period     String // YYYY-MM
   username   String
+  tiktokId   String? // "ID de creador" de Backstage
   diamonds   Int      @default(0)
   hours      Float    @default(0)
   days       Int      @default(0)
@@ -79,6 +81,7 @@ model DiamondControl {
 
   @@unique([agencySlug, period, username])
   @@index([agencySlug, period])
+  @@index([agencySlug, tiktokId])
 }
 
 model MonthlyDiamondGoal {
@@ -158,6 +161,10 @@ model Task {
   reviewNote       String? // motivo si el admin la devolvió
   auctionEditionId String? // si viene del flujo de una edición de la subasta
   auctionKey       String? // paso del flujo (para no duplicarlo al regenerar)
+  followupStatus   String? // seguimiento de retención: pendiente | contactado | respondio | recuperado | sin_respuesta | cerrado
+  nextFollowUp     DateTime?
+  alertId          String? // alerta de retención que la originó
+  retentionUser    String? // usuario de TikTok (por si no está dado de alta en Creadores)
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
 
@@ -301,15 +308,17 @@ model CreatorNote {
 }
 
 model DiamondImportLog {
-  id         String   @id @default(cuid())
-  agencySlug String   @default("streamersfederation")
-  period     String
-  userId     String?
-  userName   String   @default("")
-  filename   String?
-  upserted   Int      @default(0)
-  skipped    Int      @default(0)
-  createdAt  DateTime @default(now())
+  id            String   @id @default(cuid())
+  agencySlug    String   @default("streamersfederation")
+  period        String
+  userId        String?
+  userName      String   @default("")
+  filename      String?
+  upserted      Int      @default(0)
+  skipped       Int      @default(0)
+  fileHash      String? // huella del archivo: detecta si se subió dos veces
+  totalDiamonds Int      @default(0)
+  createdAt     DateTime @default(now())
 
   @@index([agencySlug, period])
 }
@@ -755,4 +764,65 @@ model CreatorRecordConfig {
   agencySlug String   @id
   columns    Json     @default("[]")
   updatedAt  DateTime @updatedAt
+}
+
+/// Umbrales de la clasificación inteligente (una fila por agencia). Si no existe, se usan los valores por defecto.
+model RetentionSettings {
+  agencySlug            String   @id
+  secondChanceThreshold Int      @default(3000)
+  dropPct               Float    @default(0.5)
+  growthPct             Float    @default(0.5)
+  minHistoryMonths      Int      @default(3)
+  minAverage            Int      @default(1000)
+  liveFollowUpDays      Int      @default(7)
+  liveRiskDays          Int      @default(14)
+  livePriorityDays      Int      @default(30)
+  updatedAt             DateTime @updatedAt
+}
+
+/// Decisiones administrativas sobre un creador (historial completo; la vigente es la más reciente).
+/// Nunca se cambian solas al importar. "Ya borrado" solo se registra: no toca la pestaña Creadores.
+model CreatorDecision {
+  id         String   @id @default(cuid())
+  agencySlug String   @default("streamersfederation")
+  username   String
+  tiktokId   String?
+  decision   String // ya_borrado | ya_no_estaba | no_borrar | segunda_oportunidad
+  previous   String?
+  note       String?
+  userId     String?
+  userName   String   @default("")
+  createdAt  DateTime @default(now())
+
+  @@index([agencySlug, username, createdAt])
+}
+
+/// Alertas de retención con historial: se abren, se actualizan y se cierran (nunca se borran).
+model CreatorAlert {
+  id          String    @id @default(cuid())
+  agencySlug  String    @default("streamersfederation")
+  username    String
+  tiktokId    String?
+  type        String // candidato_baja | segunda_oportunidad | riesgo_inactividad | riesgo_rendimiento | atencion_preventiva | descenso | recuperado | crecimiento
+  status      String    @default("abierta") // abierta | cerrada
+  period      String // último mes completo evaluado (YYYY-MM)
+  data        Json      @default("{}")
+  openedAt    DateTime  @default(now())
+  closedAt    DateTime?
+  closeReason String?
+  updatedAt   DateTime  @updatedAt
+
+  @@index([agencySlug, status])
+  @@index([agencySlug, username])
+}
+
+/// Foto mensual de los indicadores de retención (para ver su evolución).
+model RetentionSnapshot {
+  agencySlug String
+  period     String
+  counts     Json     @default("{}")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@id([agencySlug, period])
 }

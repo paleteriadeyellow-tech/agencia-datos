@@ -9,7 +9,7 @@ import { TopBar } from "@/components/top-bar";
 import { EmptyState, Panel, inputClass } from "@/components/ui";
 import { PanelLoadError } from "@/components/panel-load-error";
 import { PANEL, invalidatePanel, usePanelData } from "@/lib/swr";
-import { findColumnIndex, parseLiveDurationHours, parseNumericCell, resolveTikTokExportColumns } from "@/lib/bonos";
+import { fileFingerprint, findColumnIndex, parseLiveDurationHours, parseNumericCell, resolveTikTokExportColumns } from "@/lib/bonos";
 import { BANDS, bandInfo, type BandId } from "@/lib/classification";
 import { cn, formatDate, formatNumber } from "@/lib/utils";
 
@@ -85,7 +85,7 @@ export default function ClasificacionClient() {
       }
       if (headerIdx < 0) throw new Error("No encontré la columna de diamantes en las primeras filas.");
       const headers = (rows[headerIdx] ?? []).map(String);
-      const { iUser, iDm, iH, iD } = resolveTikTokExportColumns(headers);
+      const { iUser, iDm, iH, iD, iId } = resolveTikTokExportColumns(headers);
       if (iUser < 0 || iDm < 0) throw new Error("Faltan las columnas de usuario o de diamantes.");
       const importRows = [];
       for (let r = headerIdx + 1; r < rows.length; r++) {
@@ -94,6 +94,7 @@ export default function ClasificacionClient() {
         if (!username) continue;
         importRows.push({
           username,
+          tiktokId: iId >= 0 ? String(row[iId] ?? "").trim() : "",
           diamantes: Math.max(0, Math.floor(parseNumericCell(row[iDm]))),
           horas: iH >= 0 ? Math.max(0, Math.round(parseLiveDurationHours(row[iH]) * 10) / 10) : 0,
           dias: iD >= 0 ? Math.max(0, Math.floor(parseNumericCell(row[iD]))) : 0,
@@ -103,13 +104,14 @@ export default function ClasificacionClient() {
       const res = await fetch(PANEL.diamonds, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ period, rows: importRows, filename: file.name }),
+        body: JSON.stringify({ period, rows: importRows, filename: file.name, fileHash: await fileFingerprint(file) }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(String(json.error || "Error al importar"));
       setUploadMsg(
         `${monthLabel(period)}: ${Number(json.upserted ?? importRows.length)} creadores cargados` +
-          (json.skipped ? ` · ${Number(json.skipped)} omitidos` : "")
+          (json.skipped ? ` · ${Number(json.skipped)} omitidos` : "") +
+          (json.repeatedFile ? " · este mismo archivo ya se había subido (no se duplicó nada)" : "")
       );
       invalidatePanel("/api/panel/clasificacion", PANEL.diamonds);
       mutate();

@@ -113,20 +113,26 @@ export async function POST(req: NextRequest) {
     try {
       const creators = await prisma.creator.findMany({
         where: creatorWhere(scope, agencySlug),
-        select: { id: true, name: true, tiktokUser: true },
+        select: { id: true, name: true, tiktokUser: true, tiktokId: true },
       });
       const byUser = new Map<string, string>();
+      const byTiktokId = new Map<string, string>();
       for (const c of creators) {
         if (c.tiktokUser) byUser.set(c.tiktokUser.toLowerCase(), c.id);
         byUser.set(c.name.toLowerCase(), c.id);
+        if (c.tiktokId) byTiktokId.set(c.tiktokId, c.id);
       }
 
       const existing = await prisma.diamondControl.findMany({
         where: { agencySlug, period },
-        select: { id: true, username: true },
+        select: { id: true, username: true, tiktokId: true },
       });
       const existingByUser = new Map(
         existing.map((e) => [e.username.toLowerCase(), e.id])
+      );
+      // El ID de TikTok no cambia aunque el creador cambie su @: si ya existe con otro usuario, se actualiza esa fila.
+      const existingByTiktokId = new Map(
+        existing.filter((e) => e.tiktokId).map((e) => [e.tiktokId!, e.id])
       );
 
       type RowIn = {
@@ -135,6 +141,7 @@ export async function POST(req: NextRequest) {
         hours: number;
         days: number;
         creatorId: string | undefined;
+        tiktokId: string | null;
       };
       const merged = new Map<string, RowIn>();
       let skipped = 0;
@@ -163,12 +170,15 @@ export async function POST(req: NextRequest) {
         );
         const hours = parseNum(raw.hours ?? raw.horas);
         const days = Math.max(0, Math.round(parseNum(raw.days ?? raw.dias)));
+        const rawId = String(raw.tiktokId ?? raw.creatorTiktokId ?? "").replace(/\D/g, "");
+        const tiktokId = rawId.length >= 6 ? rawId : null;
         merged.set(username, {
           username,
           diamonds,
           hours,
           days,
-          creatorId: byUser.get(username),
+          creatorId: (tiktokId && byTiktokId.get(tiktokId)) || byUser.get(username),
+          tiktokId,
         });
       }
 
@@ -180,11 +190,14 @@ export async function POST(req: NextRequest) {
         hours: number;
         days: number;
         creatorId?: string;
+        tiktokId?: string | null;
       }[] = [];
       const toUpdate: (RowIn & { id: string })[] = [];
 
       for (const row of merged.values()) {
-        const id = existingByUser.get(row.username);
+        const id =
+          existingByUser.get(row.username) ??
+          (row.tiktokId ? existingByTiktokId.get(row.tiktokId) : undefined);
         if (id) toUpdate.push({ ...row, id });
         else {
           toCreate.push({
@@ -195,6 +208,7 @@ export async function POST(req: NextRequest) {
             hours: row.hours,
             days: row.days,
             creatorId: row.creatorId,
+            tiktokId: row.tiktokId,
           });
         }
       }
@@ -212,10 +226,12 @@ export async function POST(req: NextRequest) {
             prisma.diamondControl.update({
               where: { id: u.id },
               data: {
+                username: u.username,
                 diamonds: u.diamonds,
                 hours: u.hours,
                 days: u.days,
                 creatorId: u.creatorId ?? undefined,
+                tiktokId: u.tiktokId ?? undefined,
               },
             })
           )
@@ -231,7 +247,7 @@ export async function POST(req: NextRequest) {
           chunk.map((u) =>
             prisma.creator.update({
               where: { id: u.creatorId! },
-              data: { diamonds: u.diamonds },
+              data: { diamonds: u.diamonds, ...(u.tiktokId ? { tiktokId: u.tiktokId } : {}) },
             })
           )
         );
@@ -241,10 +257,23 @@ export async function POST(req: NextRequest) {
         typeof (body as { filename?: unknown }).filename === "string"
           ? String((body as { filename: string }).filename).slice(0, 180)
           : null;
+      const fileHash =
+        typeof (body as { fileHash?: unknown }).fileHash === "string"
+          ? String((body as { fileHash: string }).fileHash).slice(0, 80)
+          : null;
+      const repeated = fileHash
+        ? await prisma.diamondImportLog.findFirst({
+            where: { agencySlug, period, fileHash },
+            select: { createdAt: true },
+          })
+        : null;
+      const totalDiamonds = [...merged.values()].reduce((a, r) => a + r.diamonds, 0);
       await prisma.diamondImportLog.create({
         data: {
           agencySlug,
           period,
+          fileHash,
+          totalDiamonds,
           userId: typeof auth.token?.id === "string" ? auth.token.id : null,
           userName: String(auth.token?.name ?? "Usuario"),
           filename,
@@ -258,6 +287,8 @@ export async function POST(req: NextRequest) {
         upserted: toCreate.length + toUpdate.length,
         skipped,
         period,
+        // Se puede subir dos veces sin duplicar: solo se avisa.
+        repeatedFile: repeated ? repeated.createdAt : null,
       });
     } catch (e) {
       console.error("diamonds/import", e);

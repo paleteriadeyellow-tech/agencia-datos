@@ -172,14 +172,25 @@ export const TIKTOK_DAYS_ALIASES = [
 ];
 
 /** Misma resolución de columnas para Bonos y Control de diamantes. */
+/** "ID del creador" de Backstage: identificador que no cambia aunque el creador cambie su @. */
+export const TIKTOK_ID_ALIASES = ["id del creador", "id de creador", "creator id", "creator's id"];
+
+/** Huella SHA-256 del archivo (para saber si ya se había subido). */
+export async function fileFingerprint(file: File) {
+  const buf = await file.arrayBuffer();
+  const hash = await crypto.subtle.digest("SHA-256", buf);
+  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export function resolveTikTokExportColumns(headers: string[]) {
+  const iId = findBestColumnIndex(headers, TIKTOK_ID_ALIASES);
   const iUser = findBestColumnIndex(headers, TIKTOK_USER_ALIASES);
   const iDm = findBestColumnIndex(headers, TIKTOK_DIAMONDS_ALIASES);
   const iH = findBestColumnIndex(headers, TIKTOK_HOURS_ALIASES);
   const iD = findBestColumnIndex(headers, TIKTOK_DAYS_ALIASES, {
     avoidSubstrings: ["mes pasado", "last month", "previous month"],
   });
-  return { iUser, iDm, iH, iD };
+  return { iUser, iDm, iH, iD, iId };
 }
 
 export const USERNAME_COLUMN_ALIASES = TIKTOK_USER_ALIASES;
