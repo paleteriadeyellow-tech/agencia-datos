@@ -2,18 +2,58 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/api-auth";
 import { cleanNick, creatorWhere, diamondWhere, readScope } from "@/lib/creator-scope";
 import { prisma } from "@/lib/prisma";
-import { BAJA_STREAK, bandFor, lastPeriods, zeroStreak, type BandId } from "@/lib/classification";
+import { bandFor, lastPeriods, type BandId } from "@/lib/classification";
+import {
+  DEFAULT_RETENTION_SETTINGS,
+  evaluateRetention,
+  type DecisionId,
+  type MonthValue,
+  type RetentionSettings,
+} from "@/lib/retention";
 
 export const dynamic = "force-dynamic";
+
+/** Meses de historial que se revisan para tendencias y "segunda oportunidad". */
+const HISTORY_MONTHS = 24;
 
 function yearPeriods(year: number) {
   return Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`);
 }
 
+/** Lee la configuración; si la tabla aún no existe o no hay fila, usa los valores por defecto. */
+async function loadSettings(agencySlug: string): Promise<RetentionSettings> {
+  try {
+    const row = await prisma.retentionSettings.findUnique({ where: { agencySlug } });
+    if (!row) return DEFAULT_RETENTION_SETTINGS;
+    const { agencySlug: _a, updatedAt: _u, ...rest } = row;
+    void _a;
+    void _u;
+    return { ...DEFAULT_RETENTION_SETTINGS, ...rest };
+  } catch {
+    return DEFAULT_RETENTION_SETTINGS;
+  }
+}
+
+/** Decisión administrativa vigente por usuario (la más reciente). Si la tabla aún no existe, ninguna. */
+async function loadDecisions(agencySlug: string) {
+  try {
+    const rows = await prisma.creatorDecision.findMany({
+      where: { agencySlug },
+      orderBy: { createdAt: "desc" },
+      select: { username: true, decision: true, createdAt: true, userName: true, note: true },
+    });
+    const map = new Map<string, (typeof rows)[number]>();
+    for (const r of rows) if (!map.has(r.username)) map.set(r.username, r);
+    return map;
+  } catch {
+    return new Map<string, { username: string; decision: string; createdAt: Date; userName: string; note: string | null }>();
+  }
+}
+
 /**
- * Clasificación de creadores por diamantes de cada mes (datos de "Control de diamantes").
+ * Clasificación de creadores por diamantes de cada mes (datos de "Control de diamantes")
+ * + estado de retención de cada creador (lib/retention.ts).
  * GET ?year=2026 → enero a diciembre de ese año (por defecto, el año en curso).
- * Los candidatos a baja siempre se calculan con los últimos 3 meses cerrados, sin importar el año elegido.
  * Un manager solo ve a sus creadores.
  */
 export async function GET(req: NextRequest) {
@@ -29,15 +69,14 @@ export async function GET(req: NextRequest) {
 
   const periods = yearPeriods(year);
   const current = lastPeriods(1, now)[0];
-  // Para la racha de inactividad: los 3 meses cerrados antes del mes en curso.
-  const streakPeriods = lastPeriods(BAJA_STREAK + 1, now).slice(0, -1);
-  const wanted = [...new Set([...periods, ...streakPeriods])];
+  const historyPeriods = lastPeriods(HISTORY_MONTHS + 1, now); // incluye el mes en curso
+  const wanted = [...new Set([...periods, ...historyPeriods])];
 
   const scopeWhere = await diamondWhere(scope, agencySlug);
-  const [rows, creators, firstByUser, allPeriods] = await Promise.all([
+  const [rows, creators, firstByUser, allPeriods, settings, decisions] = await Promise.all([
     prisma.diamondControl.findMany({
       where: { period: { in: wanted }, ...scopeWhere },
-      select: { period: true, username: true, diamonds: true, creatorId: true },
+      select: { period: true, username: true, diamonds: true, hours: true, days: true, creatorId: true },
     }),
     prisma.creator.findMany({
       where: { ...creatorWhere(scope, agencySlug), status: { not: "baja" } },
@@ -62,6 +101,8 @@ export async function GET(req: NextRequest) {
       where: { agencySlug },
       _count: { _all: true },
     }),
+    loadSettings(agencySlug),
+    loadDecisions(agencySlug),
   ]);
 
   const firstPeriod = new Map(firstByUser.map((r) => [cleanNick(r.username), r._min.period ?? null]));
@@ -77,6 +118,8 @@ export async function GET(req: NextRequest) {
     joinDate: string | null;
     status: string | null;
     diamonds: Record<string, number>;
+    days: Record<string, number>;
+    hours: Record<string, number>;
   };
   const entries = new Map<string, Entry>();
   const byNick = new Map<string, string>();
@@ -92,6 +135,8 @@ export async function GET(req: NextRequest) {
       joinDate: c.joinDate.toISOString(),
       status: c.status,
       diamonds: {},
+      days: {},
+      hours: {},
     });
     if (nick) byNick.set(nick, c.id);
   }
@@ -104,10 +149,23 @@ export async function GET(req: NextRequest) {
     if (!e) {
       // Aparece en Control de diamantes pero no está dado de alta en Creadores (o ya es baja).
       if (r.creatorId) continue;
-      e = { key, creatorId: null, name: nick, username: nick, manager: null, joinDate: null, status: null, diamonds: {} };
+      e = {
+        key,
+        creatorId: null,
+        name: nick,
+        username: nick,
+        manager: null,
+        joinDate: null,
+        status: null,
+        diamonds: {},
+        days: {},
+        hours: {},
+      };
       entries.set(key, e);
     }
     e.diamonds[r.period] = (e.diamonds[r.period] ?? 0) + r.diamonds;
+    e.days[r.period] = (e.days[r.period] ?? 0) + r.days;
+    e.hours[r.period] = (e.hours[r.period] ?? 0) + r.hours;
   }
 
   const out = [...entries.values()]
@@ -118,35 +176,48 @@ export async function GET(req: NextRequest) {
       const joinPeriod = e.joinDate ? e.joinDate.slice(0, 7) : null;
       const startPeriod = [joinPeriod, firstRow].filter(Boolean).sort()[0] ?? null;
 
-      const valueFor = (p: string): number | null | "na" => {
-        if (startPeriod && p < startPeriod) return "na";
-        return periodsWithData.has(p) ? (e.diamonds[p] ?? 0) : null;
+      const monthValue = (p: string): MonthValue => {
+        if (startPeriod && p < startPeriod) return { kind: "na" };
+        if (!periodsWithData.has(p)) return { kind: "nodata" };
+        return { kind: "value", diamonds: e.diamonds[p] ?? 0, days: e.days[p] ?? 0, hours: e.hours[p] ?? 0 };
       };
 
       const na: string[] = [];
       const byPeriod: Record<string, number | null> = {};
       const bands: Record<string, BandId | null> = {};
       for (const p of periods) {
-        const v = valueFor(p);
-        if (v === "na") {
+        const v = monthValue(p);
+        if (v.kind === "na") {
           na.push(p);
           byPeriod[p] = null;
           bands[p] = null;
+        } else if (v.kind === "nodata") {
+          byPeriod[p] = null;
+          bands[p] = null;
         } else {
-          byPeriod[p] = v;
-          bands[p] = v == null ? null : bandFor(v);
+          byPeriod[p] = v.diamonds;
+          bands[p] = bandFor(v.diamonds);
         }
       }
 
-      const streakValues: Record<string, number> = {};
-      for (const p of streakPeriods) {
-        const v = valueFor(p);
-        if (typeof v === "number") streakValues[p] = v;
-      }
-      const zeroCount = zeroStreak({
-        closedPeriods: streakPeriods,
-        diamondsByPeriod: streakValues,
-        joinDate: startPeriod ? `${startPeriod}-01T00:00:00.000Z` : e.joinDate,
+      // Estado de retención con los últimos 24 meses.
+      const months: Record<string, MonthValue> = {};
+      for (const p of historyPeriods) months[p] = monthValue(p);
+      const decisionRow = e.username ? decisions.get(e.username) : undefined;
+      const retention = evaluateRetention({
+        months,
+        current,
+        now,
+        settings,
+        decision: (decisionRow?.decision as DecisionId | undefined) ?? null,
+      });
+
+      // Historial compacto para la ficha (meses completos y el en curso).
+      const history = historyPeriods.map((p) => {
+        const v = months[p];
+        return v.kind === "value"
+          ? { p, d: v.diamonds, days: v.days ?? 0, hours: Math.round((v.hours ?? 0) * 10) / 10 }
+          : { p, d: null, kind: v.kind };
       });
 
       return {
@@ -161,12 +232,17 @@ export async function GET(req: NextRequest) {
         diamonds: byPeriod,
         bands,
         na,
-        zeroStreak: zeroCount,
-        bajaCandidate: zeroCount >= BAJA_STREAK,
+        zeroStreak: retention.zeroStreak,
+        bajaCandidate: retention.status === "candidato_baja",
+        retention,
+        decisionInfo: decisionRow
+          ? { at: decisionRow.createdAt.toISOString(), by: decisionRow.userName, note: decisionRow.note }
+          : null,
+        history,
       };
     })
     // En un año pasado no se listan quienes entraron después de ese año.
-    .filter((e) => e.na.length < periods.length || e.bajaCandidate);
+    .filter((e) => e.na.length < periods.length || e.bajaCandidate || e.retention.status === "segunda_oportunidad");
 
   const yearsWithData = [...new Set(allPeriods.map((r) => Number(r.period.slice(0, 4))))];
   const years = [...new Set([...yearsWithData, thisYear, thisYear + 1, thisYear - 1])]
@@ -178,6 +254,7 @@ export async function GET(req: NextRequest) {
     year,
     years,
     current,
+    settings,
     periods: periods.map((p) => ({
       period: p,
       hasData: periodsWithData.has(p),
@@ -186,7 +263,7 @@ export async function GET(req: NextRequest) {
       loaded: loadedCount.get(p) ?? 0,
     })),
     lastClosed: closedWithData[closedWithData.length - 1] ?? null,
-    bajaStreak: BAJA_STREAK,
+    bajaStreak: 3,
     entries: out,
   });
 }

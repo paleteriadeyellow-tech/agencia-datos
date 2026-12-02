@@ -11,6 +11,8 @@ import { PanelLoadError } from "@/components/panel-load-error";
 import { PANEL, invalidatePanel, usePanelData } from "@/lib/swr";
 import { fileFingerprint, findColumnIndex, parseLiveDurationHours, parseNumericCell, resolveTikTokExportColumns } from "@/lib/bonos";
 import { BANDS, bandInfo, type BandId } from "@/lib/classification";
+import { STATUS_INFO, type RetentionResult, type RetentionStatus } from "@/lib/retention";
+import { RetentionDrawer, decisionLabel, type HistoryPoint } from "@/components/retention-drawer";
 import { cn, formatDate, formatNumber } from "@/lib/utils";
 
 type Entry = {
@@ -27,7 +29,39 @@ type Entry = {
   na: string[];
   zeroStreak: number;
   bajaCandidate: boolean;
+  retention: RetentionResult;
+  decisionInfo: { at: string; by: string; note: string | null } | null;
+  history: HistoryPoint[];
 };
+
+type QuickFilter = "todos" | RetentionStatus | "decididos";
+type SortBy = "riesgo" | "rendimiento" | "actividad";
+
+const QUICK_FILTERS: { id: QuickFilter; label: string }[] = [
+  { id: "todos", label: "Todos" },
+  { id: "candidato_baja", label: "Candidatos a baja" },
+  { id: "segunda_oportunidad", label: "Segunda oportunidad" },
+  { id: "riesgo_inactividad", label: "2 meses en 0" },
+  { id: "riesgo_rendimiento", label: "Transmite sin generar" },
+  { id: "atencion_preventiva", label: "1 mes en 0" },
+  { id: "descenso", label: "En descenso" },
+  { id: "recuperado", label: "Recuperados" },
+  { id: "crecimiento", label: "Crecimiento" },
+  { id: "decididos", label: "Con decisión" },
+];
+
+/** Texto corto de la alerta para la tabla. */
+function alertText(r: RetentionResult) {
+  if (r.status === "candidato_baja" || r.status === "riesgo_inactividad" || r.status === "atencion_preventiva")
+    return `${r.zeroStreak} ${r.zeroStreak === 1 ? "mes" : "meses"} en 0`;
+  if (r.status === "segunda_oportunidad")
+    return `${r.zeroStreak} meses en 0 · máx. ${r.secondChance?.diamonds.toLocaleString("es-MX")}`;
+  if (r.status === "riesgo_rendimiento") return `${r.zeroStreak} en 0 con LIVE`;
+  if ((r.status === "descenso" || r.status === "crecimiento") && r.changePct != null)
+    return `${r.changePct > 0 ? "+" : ""}${Math.round(r.changePct * 100)} % vs promedio`;
+  if (r.status === "recuperado") return "Volvió a generar";
+  return "";
+}
 
 type Data = {
   year: number;
@@ -123,11 +157,14 @@ export default function ClasificacionClient() {
     }
   }
   const [q, setQ] = useState("");
+  const [quick, setQuick] = useState<QuickFilter>("todos");
+  const [sortBy, setSortBy] = useState<SortBy>("riesgo");
+  const [selected, setSelected] = useState<Entry | null>(null);
 
   const withData = useMemo(() => (data?.periods ?? []).filter((p) => p.hasData), [data]);
   const period = picked ?? data?.lastClosed ?? withData[withData.length - 1]?.period ?? null;
 
-  const entries = useMemo(() => {
+  const searched = useMemo(() => {
     const query = q.trim().toLowerCase();
     return (data?.entries ?? []).filter(
       (e) =>
@@ -137,6 +174,24 @@ export default function ClasificacionClient() {
         (e.manager ?? "").toLowerCase().includes(query)
     );
   }, [data, q]);
+
+  const quickCounts = useMemo(() => {
+    const c: Record<string, number> = { todos: searched.length, decididos: 0 };
+    for (const e of searched) {
+      const st = e.retention?.status;
+      if (st) c[st] = (c[st] ?? 0) + 1;
+      if (e.retention?.decision) c.decididos += 1;
+    }
+    return c;
+  }, [searched]);
+
+  const entries = useMemo(
+    () =>
+      searched.filter((e) =>
+        quick === "todos" ? true : quick === "decididos" ? Boolean(e.retention?.decision) : e.retention?.status === quick
+      ),
+    [searched, quick]
+  );
 
   const byBand = useMemo(() => {
     const m = new Map<BandId, Entry[]>(BANDS.map((b) => [b.id, []]));
@@ -218,6 +273,39 @@ export default function ClasificacionClient() {
                 placeholder="Nombre, usuario o manager…"
               />
             </div>
+          </div>
+
+          {/* Filtros rápidos de seguimiento */}
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            {QUICK_FILTERS.map((f) => {
+              const n = quickCounts[f.id] ?? 0;
+              if (f.id !== "todos" && n === 0) return null;
+              const tone = f.id !== "todos" && f.id !== "decididos" ? STATUS_INFO[f.id as RetentionStatus].tone : "";
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setQuick(f.id)}
+                  className={cn(
+                    "rounded-full px-3 py-1 text-xs transition",
+                    quick === f.id ? "ring-2 ring-accent" : "opacity-80 hover:opacity-100",
+                    tone || "bg-bg-panel text-text-muted"
+                  )}
+                >
+                  {f.label} · {n}
+                </button>
+              );
+            })}
+            <select
+              className={cn(inputClass, "ml-auto w-auto py-1.5 text-xs")}
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortBy)}
+              title="Ordenar historial"
+            >
+              <option value="riesgo">Ordenar por riesgo</option>
+              <option value="rendimiento">Ordenar por rendimiento</option>
+              <option value="actividad">Ordenar por último mes activo</option>
+            </select>
           </div>
 
           {/* Leyenda con conteo del mes elegido */}
@@ -348,6 +436,8 @@ export default function ClasificacionClient() {
                   <thead className="sticky top-0 z-10 bg-bg-elevated text-[11px] uppercase tracking-wide text-text-muted">
                     <tr>
                       <th className="px-4 py-2.5 font-medium">Creador</th>
+                      <th className="px-2 py-2.5 font-medium">Estado</th>
+                      <th className="px-2 py-2.5 font-medium">Alerta</th>
                       {data.periods.map((p) => (
                         <th key={p.period} className="px-2 py-2.5 text-center font-medium">
                           <span className={cn(p.future && "opacity-50")}>
@@ -360,12 +450,33 @@ export default function ClasificacionClient() {
                   </thead>
                   <tbody>
                     {[...entries]
-                      .sort((a, b) => (period ? (b.diamonds[period] ?? 0) - (a.diamonds[period] ?? 0) : 0))
-                      .map((e) => (
+                      .sort((a, b) => {
+                        if (sortBy === "riesgo") {
+                          const d = STATUS_INFO[a.retention.status].priority - STATUS_INFO[b.retention.status].priority;
+                          return d || b.retention.zeroStreak - a.retention.zeroStreak;
+                        }
+                        if (sortBy === "actividad")
+                          return (b.retention.lastActiveMonth ?? "").localeCompare(a.retention.lastActiveMonth ?? "");
+                        return (b.retention.lastMonth?.diamonds ?? 0) - (a.retention.lastMonth?.diamonds ?? 0);
+                      })
+                      .map((e) => {
+                        const st = STATUS_INFO[e.retention.status];
+                        const dec = decisionLabel(e.retention.decision);
+                        return (
                         <tr key={e.key} className="border-t border-border-soft/60">
                           <td className="px-4 py-1.5">
-                            <CreatorName e={e} />
+                            <button type="button" onClick={() => setSelected(e)} className="text-left hover:text-accent">
+                              <span className="block truncate">{e.name}</span>
+                              {e.username && e.username !== e.name && (
+                                <span className="block truncate text-xs text-text-muted">@{e.username}</span>
+                              )}
+                            </button>
                           </td>
+                          <td className="px-2 py-1.5">
+                            <span className={cn("whitespace-nowrap rounded px-2 py-0.5 text-[11px]", st.tone)}>{st.label}</span>
+                            {dec && <span className="mt-0.5 block whitespace-nowrap text-[10px] text-text-muted">Decisión: {dec}</span>}
+                          </td>
+                          <td className="whitespace-nowrap px-2 py-1.5 text-[11px] text-text-muted">{alertText(e.retention)}</td>
                           {data.periods.map((p) => {
                             const band = e.bands[p.period];
                             const v = e.diamonds[p.period];
@@ -395,7 +506,8 @@ export default function ClasificacionClient() {
                             );
                           })}
                         </tr>
-                      ))}
+                        );
+                      })}
                   </tbody>
                 </table>
               </div>
@@ -462,6 +574,9 @@ export default function ClasificacionClient() {
             </div>
           )}
         </>
+      )}
+      {selected && data && (
+        <RetentionDrawer entry={selected} current={data.current} onClose={() => setSelected(null)} />
       )}
     </div>
   );
