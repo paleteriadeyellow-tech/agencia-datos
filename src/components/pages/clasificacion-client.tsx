@@ -576,7 +576,13 @@ export default function ClasificacionClient() {
         </>
       )}
       {selected && data && (
-        <RetentionDrawer entry={selected} current={data.current} onClose={() => setSelected(null)} />
+        <RetentionDrawer
+          entry={data.entries.find((x) => x.key === selected.key) ?? selected}
+          current={data.current}
+          admin={admin}
+          onClose={() => setSelected(null)}
+          onChanged={() => mutate()}
+        />
       )}
     </div>
   );

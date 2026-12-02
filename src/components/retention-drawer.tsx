@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { useAgency } from "@/lib/use-agency";
 import { DECISIONS, STATUS_INFO, type RetentionResult } from "@/lib/retention";
-import { cn, formatDate, formatNumber } from "@/lib/utils";
+import { cn, formatDate, formatDateTime, formatNumber } from "@/lib/utils";
 
 export type HistoryPoint = { p: string; d: number | null; days?: number; hours?: number; kind?: "na" | "nodata" };
 
@@ -31,14 +32,128 @@ export function decisionLabel(id: string | null | undefined) {
 }
 
 /** Ficha de seguimiento de un creador (panel lateral). */
+type DecisionRow = {
+  id: string;
+  decision: string;
+  previous: string | null;
+  note: string | null;
+  userName: string;
+  createdAt: string;
+};
+
+/** Registrar la decisión administrativa (solo deja constancia; nunca borra al creador). */
+function DecisionPanel({ username, onSaved }: { username: string; onSaved: () => void }) {
+  const [history, setHistory] = useState<DecisionRow[] | null>(null);
+  const [decision, setDecision] = useState<string>("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    fetch(`/api/panel/decisiones?username=${encodeURIComponent(username)}`)
+      .then((r) => r.json())
+      .then((j) => alive && setHistory(j.history ?? []))
+      .catch(() => alive && setHistory([]));
+    return () => {
+      alive = false;
+    };
+  }, [username]);
+
+  async function save() {
+    if (!decision) return;
+    if (decision === "ya_borrado" && !confirm("¿Registrar que ya lo eliminaste en Backstage? Solo queda como constancia.")) return;
+    setBusy(true);
+    setMsg("");
+    try {
+      const res = await fetch("/api/panel/decisiones", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, decision, note: note.trim() || null }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || "No se pudo guardar");
+      setMsg(j.unchanged ? "Ya tenía esa decisión." : "Decisión guardada.");
+      setNote("");
+      const h = await fetch(`/api/panel/decisiones?username=${encodeURIComponent(username)}`).then((r) => r.json());
+      setHistory(h.history ?? []);
+      onSaved();
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "No se pudo guardar");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const label = (id: string | null) =>
+    id === "sin_decision" ? "Sin decisión" : (DECISIONS.find((d) => d.id === id)?.label ?? id ?? "—");
+
+  return (
+    <div className="mb-5 rounded-lg border border-border-soft p-3">
+      <p className="mb-2 text-[11px] uppercase tracking-wide text-text-muted">Decisión administrativa</p>
+      <div className="flex flex-wrap gap-2">
+        <select
+          value={decision}
+          onChange={(e) => setDecision(e.target.value)}
+          className="rounded-lg border border-border bg-bg px-2 py-1.5 text-sm"
+        >
+          <option value="">Elegir…</option>
+          {DECISIONS.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.label}
+            </option>
+          ))}
+          <option value="sin_decision">Quitar decisión</option>
+        </select>
+        <input
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="Observaciones (opcional)"
+          className="min-w-[160px] flex-1 rounded-lg border border-border bg-bg px-2 py-1.5 text-sm"
+        />
+        <button
+          type="button"
+          disabled={!decision || busy}
+          onClick={save}
+          className="rounded-lg bg-accent px-3 py-1.5 text-sm text-white disabled:opacity-50"
+        >
+          {busy ? "Guardando…" : "Guardar"}
+        </button>
+      </div>
+      {msg && <p className="mt-2 text-xs text-accent">{msg}</p>}
+      <p className="mt-2 text-[11px] text-text-muted">
+        Solo queda como constancia: la baja real se hace en Backstage. Las decisiones no cambian al importar meses nuevos.
+      </p>
+      {history && history.length > 0 && (
+        <ul className="mt-3 space-y-1 text-xs">
+          {history.map((h) => (
+            <li key={h.id} className="flex flex-wrap gap-x-2 border-t border-border-soft/60 pt-1">
+              <span className="text-text-muted">{formatDateTime(h.createdAt)}</span>
+              <span>
+                {label(h.previous)} → <b>{label(h.decision)}</b>
+              </span>
+              <span className="text-text-muted">por {h.userName || "—"}</span>
+              {h.note && <span className="w-full text-text-muted">“{h.note}”</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function RetentionDrawer({
   entry,
   current,
+  admin = false,
   onClose,
+  onChanged,
 }: {
   entry: RetentionEntry;
   current: string;
+  admin?: boolean;
   onClose: () => void;
+  onChanged?: () => void;
 }) {
   const { path } = useAgency();
   const r = entry.retention;
@@ -149,12 +264,10 @@ export function RetentionDrawer({
           {kpi("LIVE en meses en 0", r.transmitsWithoutDiamonds ? "Sí, transmite" : "No registrado")}
         </div>
 
-        {entry.decisionInfo?.note && (
-          <p className="mb-4 text-xs text-text-muted">Nota de la decisión: {entry.decisionInfo.note}</p>
-        )}
+        {admin && entry.username && <DecisionPanel username={entry.username} onSaved={() => onChanged?.()} />}
         <p className="mb-4 text-xs text-text-muted">
-          Decisiones, alertas con historial y seguimiento de contacto se agregan en los siguientes pasos. El sistema solo
-          recomienda: nunca elimina a nadie.
+          El sistema solo recomienda: nunca elimina a nadie. Las alertas con historial y el seguimiento de contacto se
+          agregan en el siguiente paso.
         </p>
         {entry.creatorId && (
           <Link href={path(`/creadores/${entry.creatorId}`)} className="text-sm text-accent hover:underline">

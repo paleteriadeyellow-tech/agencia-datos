@@ -203,7 +203,8 @@ export async function GET(req: NextRequest) {
       // Estado de retención con los últimos 24 meses.
       const months: Record<string, MonthValue> = {};
       for (const p of historyPeriods) months[p] = monthValue(p);
-      const decisionRow = e.username ? decisions.get(e.username) : undefined;
+      const latestDecision = e.username ? decisions.get(e.username) : undefined;
+      const decisionRow = latestDecision?.decision === "sin_decision" ? undefined : latestDecision;
       const retention = evaluateRetention({
         months,
         current,
